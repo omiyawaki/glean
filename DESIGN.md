@@ -114,7 +114,7 @@ SQLite in iCloud Drive is unreliable: iCloud can sync a half-written journal fil
 ```
 ~/tools/glean/
 ├── DESIGN.md           # this file
-├── CLAUDE.md           # agent-facing notes, per tools-dir convention
+├── AGENTS.md           # agent-facing notes, per tools-dir convention
 ├── README.md
 ├── pyproject.toml
 ├── install/
