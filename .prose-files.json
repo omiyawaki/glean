@@ -5,10 +5,10 @@
       "audience": "external",
       "description": "Public design and architecture reference for Glean",
       "proofread": {
-        "sha256": "dbfdcaef68e63a310ee685a163e2104bc6c8ad5228b910dc0638fad9f5aafed7",
+        "sha256": "4de0cd379d825472224958c5a16ad87c58f947161e6512ae05e637417bd56254",
         "by": "Codex careful second pass",
         "date": "2026-08-09",
-        "notes": "Checked the approved citation-enrichment additions for accuracy, complete sentences, local terminology, and compatibility claims."
+        "notes": "Checked the added_at browse-order contract against the API implementation for accuracy, complete sentences, and terminology."
       }
     },
     "README.md": {
