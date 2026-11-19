@@ -1,34 +1,76 @@
 # glean
 
-A CLI/TUI reference manager. Plain-text YAML per record, SQLite FTS5 index, Textual TUI, OpenAlex/Crossref for citation data. Replaces Bookends for the author's workflow.
+A command-line and terminal-UI reference manager for academic papers. Each
+paper is one plain-text YAML file; a SQLite full-text index is derived from
+those files; citation data comes from OpenAlex and Crossref.
 
-Design: [`DESIGN.md`](DESIGN.md).
+I built it to replace a closed-source reference manager with something I can
+script, diff, sync and back up like source code. The YAML files are the source
+of truth, so the library survives any tool change, and the index can always be
+rebuilt from them.
 
-## Install
+## Features
+
+- **Plain-text records.** One YAML file per paper, keyed by a citekey, with
+  a fixed key order so diffs stay small. The exact schema is in `DESIGN.md`.
+- **Fast search.** SQLite FTS5 index kept outside the synced folder and
+  rebuilt on demand; staleness is detected from each record's `modified_at`.
+- **Citation graph.** A background worker fetches references from OpenAlex
+  and Crossref and answers queries such as "unread papers cited by papers I
+  have read".
+- **Attachments.** PDFs are stored with human-readable filenames
+  (author, year, title) so they are browsable in Finder and Files.
+- **Terminal UI** built with Textual, and a small HTTP service used by the
+  companion macOS app ([glean-mac](https://github.com/omiyawaki/glean-mac)).
+- **Import and export.** BibTeX export, JSON export for other tools, and an
+  importer from a Bookends dump.
+
+## Install and run
+
+Requires Python 3.11 or newer.
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+export GLEAN_LIBRARY=$PWD/tests/fixtures/library   # or any directory of records
+export GLEAN_INDEX=/tmp/glean-index.sqlite          # derived index; safe to delete
+glean reindex
+glean ls
+glean search convection
+glean tui
+```
+
+`install/install.sh` is my installer for macOS machines (Pixi environment,
+Playwright Chromium for PDF fetching, LaunchAgent for the web service). It
+assumes my machine layout.
+
+## Tests
+
+```bash
+pytest
+```
+
+The suite has about 200 tests. Six of them (the `glean add` paths) import
+the resolver from the companion `paper-intake` project, expected at
+`~/tools/paper_intake`; they fail without it.
+
+## Layout
 
 ```
-./install/install.sh
+glean/
+  cli.py          argparse entry points
+  store.py        YAML read/write, attachment naming
+  index.py        SQLite FTS5 build and query
+  schema.py       dataclasses and validation
+  citekey.py      citekey generation
+  graph/          OpenAlex / Crossref clients, queue worker, queries
+  tui/app.py      Textual UI
+  web.py          HTTP service for the Mac app
+tests/            pytest suite with a small fixture library
+DESIGN.md         data model and interface decisions
 ```
 
-This installs `glean` into the shared Pixi `tools` environment, installs
-Playwright's Chromium browser for PDF fetching, and verifies the CLI. On
-`mini`, it also installs the signed Tools Python Runner and loads the Glean
-web LaunchAgent after the runner's Documents access probe passes. Running the
-installer on `work` retires the old web job.
+## License
 
-The mini web service also owns the persistent, single-concurrency citation
-worker. New DOI-bearing papers are queued after they are saved; existing
-records are reconciled in the background. Use `glean graph status`,
-`glean graph backfill --dry-run`, `glean graph pause`, `glean graph resume`,
-and `glean graph retry` to inspect or control it.
-
-## Status
-
-Under construction. Build order:
-
-1. Storage layer (`store.py`, `index.py`) with a fixture library
-2. Bookends importer with dry-run
-3. CLI
-4. TUI
-5. Citation-graph fetcher and queries
-6. paper_intake worker.py swap to `glean add --quiet`
+Suggested: MIT (`pyproject.toml` already declares it). Add a `LICENSE` file
+when this is made public.
