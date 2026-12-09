@@ -74,5 +74,4 @@ DESIGN.md         data model and interface decisions
 
 ## License
 
-Suggested: MIT (`pyproject.toml` already declares it). Add a `LICENSE` file
-when this is made public.
+MIT. See [LICENSE](LICENSE).
