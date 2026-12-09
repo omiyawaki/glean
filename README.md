@@ -4,6 +4,8 @@ A command-line and terminal-UI reference manager for academic papers. Each
 paper is one plain-text YAML file; a SQLite full-text index is derived from
 those files; citation data comes from OpenAlex and Crossref.
 
+## Why
+
 I built it to replace a closed-source reference manager with something I can
 script, diff, sync and back up like source code. The YAML files are the source
 of truth, so the library survives any tool change, and the index can always be
@@ -40,9 +42,9 @@ glean search convection
 glean tui
 ```
 
-`install/install.sh` is my installer for macOS machines (Pixi environment,
-Playwright Chromium for PDF fetching, LaunchAgent for the web service). It
-assumes my machine layout.
+`install/install.sh` is a macOS installer (Pixi environment, Playwright
+Chromium for PDF fetching, LaunchAgent for the web service) written for the
+author's machines; it assumes that machine layout.
 
 ## Tests
 
