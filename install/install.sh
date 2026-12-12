@@ -25,7 +25,7 @@ pixi run --manifest-path "$MANIFEST" --environment tools \
 pixi run --manifest-path "$MANIFEST" --environment tools glean --help >/dev/null
 
 case "$HOST" in
-    mini) ;;
+    mini|fractus) ;;
     work)
         launchctl bootout "$DOMAIN" "$PLIST_DEST" 2>/dev/null || true
         launchctl disable "$DOMAIN/com.miyawaki.glean-web" 2>/dev/null || true
