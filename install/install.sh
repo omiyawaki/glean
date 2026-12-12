@@ -25,12 +25,13 @@ pixi run --manifest-path "$MANIFEST" --environment tools \
 pixi run --manifest-path "$MANIFEST" --environment tools glean --help >/dev/null
 
 case "$HOST" in
-    mini|fractus) ;;
-    work)
+    mini|fractus|work)
+        # Library HTTP API cut over to miya-apps (systemd glean-web :8766).
+        # fractus = mini after the cloud-name rename.
         launchctl bootout "$DOMAIN" "$PLIST_DEST" 2>/dev/null || true
         launchctl disable "$DOMAIN/com.miyawaki.glean-web" 2>/dev/null || true
         rm -f "$PLIST_DEST"
-        echo "Glean web migrated to mini; stale work LaunchAgent disabled."
+        echo "Glean web lives on miya-apps; LaunchAgent not installed on $HOST."
         exit 0
         ;;
     *)
