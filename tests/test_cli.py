@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 from datetime import date
 from pathlib import Path
 
 import pytest
 
 from glean.cli import main
-from glean.schema import ReferenceGraphState, ReferenceID
+from glean.schema import Attachment, ReferenceGraphState, ReferenceID
 from glean.store import Library
 
 
@@ -416,6 +417,152 @@ def test_recase_titles_rewrites_library_and_is_stable(cli_env, capsys):
     rc = main(["recase-titles"])
     assert rc == 0
     assert "0 title(s) updated" in capsys.readouterr().out
+
+
+def test_recase_titles_renames_a_policy_attachment(cli_env, capsys):
+    record = cli_env.load("Miyawaki2024Attention")
+    record.title = "The Dynamics of Long Waves in a Baroclinic Westerly Current"
+    record.journal = "Journal of Meteorology"
+    old_main = (
+        "Miyawaki and Vallis (2024) "
+        "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT.pdf"
+    )
+    new_main = (
+        "Miyawaki and Vallis (2024) "
+        "The Dynamics of Long Waves in a Baroclinic Westerly Current.pdf"
+    )
+    manual = "notes.pdf"
+    record.attachments = [
+        Attachment(path=f"attachments/{old_main}", kind="main"),
+        Attachment(path=f"attachments/{manual}", kind="other"),
+    ]
+    cli_env.save(record)
+    folder = cli_env.root / "attachments"
+    folder.mkdir(exist_ok=True)
+    (folder / old_main).write_bytes(b"%PDF-1.4\nkeep\n")
+    (folder / manual).write_bytes(b"%PDF-1.4\nnotes\n")
+    capsys.readouterr()
+
+    rc = main(["recase-titles", "--dry-run"])
+    assert rc == 0
+    dry = capsys.readouterr().out
+    assert "0 title(s) would change" in dry
+    assert "1 attachment(s) would rename" in dry
+    assert f"local-rename\tattachments/{old_main}\tattachments/{new_main}" in dry
+    assert old_main in os.listdir(folder)
+    assert cli_env.load("Miyawaki2024Attention").attachments[0].path.endswith(old_main)
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    applied = capsys.readouterr().out
+    assert "0 title(s) updated" in applied
+    assert "1 attachment(s) renamed" in applied
+    assert set(os.listdir(folder)) == {new_main, manual}
+    assert new_main in os.listdir(folder)
+    assert (folder / new_main).read_bytes() == b"%PDF-1.4\nkeep\n"
+    assert (folder / manual).read_bytes() == b"%PDF-1.4\nnotes\n"
+    reloaded = cli_env.load("Miyawaki2024Attention")
+    assert reloaded.attachments[0].path == f"attachments/{new_main}"
+    assert reloaded.attachments[1].path == f"attachments/{manual}"
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    assert "0 attachment(s) renamed" in capsys.readouterr().out
+
+
+def test_recase_titles_updates_title_and_filename_together(cli_env, capsys):
+    record = cli_env.load("Miyawaki2024Attention")
+    record.title = "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT"
+    record.journal = "Journal of Meteorology"
+    old_main = (
+        "Miyawaki and Vallis (2024) "
+        "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT.pdf"
+    )
+    record.attachments = [Attachment(path=f"attachments/{old_main}", kind="main")]
+    cli_env.save(record)
+    folder = cli_env.root / "attachments"
+    folder.mkdir(exist_ok=True)
+    (folder / old_main).write_bytes(b"%PDF-1.4\nboth\n")
+    capsys.readouterr()
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    applied = capsys.readouterr().out
+    assert "1 title(s) updated" in applied
+    assert "1 attachment(s) renamed" in applied
+    reloaded = cli_env.load("Miyawaki2024Attention")
+    assert reloaded.title == "The Dynamics of Long Waves in a Baroclinic Westerly Current"
+    assert reloaded.attachments[0].path.endswith(
+        "The Dynamics of Long Waves in a Baroclinic Westerly Current.pdf"
+    )
+    assert (folder / Path(reloaded.attachments[0].path).name).read_bytes() == b"%PDF-1.4\nboth\n"
+
+
+def test_recase_titles_updates_the_path_when_the_file_is_absent(cli_env, capsys):
+    record = cli_env.load("Miyawaki2024Attention")
+    record.title = "The Dynamics of Long Waves in a Baroclinic Westerly Current"
+    old_main = (
+        "Miyawaki and Vallis (2024) "
+        "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT.pdf"
+    )
+    new_main = (
+        "Miyawaki and Vallis (2024) "
+        "The Dynamics of Long Waves in a Baroclinic Westerly Current.pdf"
+    )
+    record.attachments = [Attachment(path=f"attachments/{old_main}", kind="main")]
+    cli_env.save(record)
+    capsys.readouterr()
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    applied = capsys.readouterr().out
+    assert f"local-rename\tattachments/{old_main}\tattachments/{new_main}" in applied
+    assert cli_env.load("Miyawaki2024Attention").attachments[0].path == (
+        f"attachments/{new_main}"
+    )
+
+
+def test_delegated_recase_renames_local_pdfs_after_success(monkeypatch, capsys):
+    calls = {}
+
+    def fake_run(cmd, capture_output, text):
+        calls["ran"] = True
+        return subprocess.CompletedProcess(cmd, 0, stdout="local-rename\ta\tb\n", stderr="")
+
+    def fake_apply(output):
+        calls["output"] = output
+
+    monkeypatch.setattr("glean.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("glean.cli.apply_local_case_renames", fake_apply)
+    monkeypatch.setattr("glean.cli.should_delegate", lambda argv: True)
+
+    rc = main(["recase-titles"])
+
+    assert rc == 0
+    assert calls["ran"]
+    assert calls["output"] == "local-rename\ta\tb\n"
+    assert "local-rename" in capsys.readouterr().out
+
+
+def test_delegated_dry_run_does_not_rename_local_pdfs(monkeypatch):
+    calls = {}
+
+    def fake_run(cmd, capture_output, text):
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="local-rename\ta\tb\n", stderr="",
+        )
+
+    def fake_apply(output):
+        calls["output"] = output
+
+    monkeypatch.setattr("glean.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("glean.cli.apply_local_case_renames", fake_apply)
+    monkeypatch.setattr("glean.cli.should_delegate", lambda argv: True)
+
+    rc = main(["recase-titles", "--dry-run"])
+
+    assert rc == 0
+    assert "output" not in calls
 
 
 def test_add_success_fetches_and_attaches_pdf(cli_env, monkeypatch, capsys):

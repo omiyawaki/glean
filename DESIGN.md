@@ -260,7 +260,7 @@ glean tag rm  <citekey> <tag>                 # harmless if absent
 glean export [--format bibtex|ris|json] [--all | <citekey>...]
 glean reindex [--force]
 glean reconcile-attachments [--dry-run]
-glean recase-titles [--dry-run]               # all-caps titles to house style
+glean recase-titles [--dry-run]               # all-caps titles and matching attachment names
 glean tui                                     # launch Textual TUI
 
 glean graph fetch <citekey>                   # populate references: via OpenAlex
@@ -294,7 +294,7 @@ Exit codes:
 
 `glean reindex` without flags scans for YAMLs not in the index, drops rows for YAMLs that no longer exist, and refreshes rows whose `modified_at` changed. `--force` drops the index and rebuilds from scratch. Per-query staleness checks mean `reindex` is rarely needed by hand; it exists for recovery and for post-migration sanity.
 
-`glean add` rewrites an all-caps title into the venue's current house style before the record is saved. AMS, AGU, AAS, and Annual Reviews use title case. Nature, Science, PNAS, EGU, Springer, Elsevier, and unrecognized scientific venues use sentence case. Acronyms and formulas stay uppercase. Titles that already contain a lowercase letter are unchanged, and citekeys and attachment filenames of existing records are left alone. `glean recase-titles` applies the same rewrite to records already in the library. `--dry-run` prints the replacements without writing.
+`glean add` rewrites an all-caps title into the venue's current house style before the record is saved, and names the PDF from that rewritten title. AMS, AGU, AAS, and Annual Reviews use title case. Nature, Science, PNAS, EGU, Springer, Elsevier, and unrecognized scientific venues use sentence case. Acronyms and formulas stay uppercase. Titles that already contain a lowercase letter are unchanged, and citekeys are left alone. `glean recase-titles` applies the same rewrite to records already in the library. When an existing filename matches the author/year/title policy except for letter case, the command renames that file and updates the record path. The library host renames its copy. When the Mac delegates the command, it also renames the copy under `~/Documents/glean/attachments`. Filenames that do not follow the policy are left alone. `--dry-run` prints the replacements without writing.
 
 The CLI is a thin layer over the package; every command has a Python entrypoint in `glean/cli.py` that tests can drive directly.
 

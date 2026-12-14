@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from glean.remote_library import (
+    apply_local_case_renames,
     attachment_relpath,
     local_attachment_path,
     should_delegate,
@@ -54,6 +56,38 @@ def test_linux_host_stays_local(monkeypatch):
     monkeypatch.delenv("GLEAN_LOCAL", raising=False)
     monkeypatch.setattr("glean.remote_library.sys.platform", "linux")
     assert not should_delegate(["add", "10.1029/2025gl116175"])
+
+
+def test_apply_local_case_renames(tmp_path: Path, capsys):
+    folder = tmp_path / "attachments"
+    folder.mkdir()
+    old = "Charney (1947) THE DYNAMICS.pdf"
+    new = "Charney (1947) The Dynamics.pdf"
+    (folder / old).write_bytes(b"%PDF-1.4\n")
+    missing_old = "Missing (1966) GONE.pdf"
+    missing_new = "Missing (1966) Gone.pdf"
+    output = (
+        "Charney1947Dynamics attachment\n"
+        f"local-rename\tattachments/{old}\tattachments/{new}\n"
+        f"local-rename\tattachments/{missing_old}\tattachments/{missing_new}\n"
+        "1 attachment(s) renamed\n"
+    )
+
+    renamed, missing = apply_local_case_renames(output, root=tmp_path)
+
+    assert (renamed, missing) == (1, 1)
+    assert os.listdir(folder) == [new]
+    assert "local attachments: 1 renamed, 1 not on this Mac" in capsys.readouterr().out
+
+
+def test_apply_local_case_renames_ignores_other_lines(tmp_path: Path, capsys):
+    output = (
+        "local-rename\tattachments/../outside.pdf\tattachments/../Outside.pdf\n"
+        "not a rename line\n"
+    )
+
+    assert apply_local_case_renames(output, root=tmp_path) == (0, 0)
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("argv", [["serve"], ["tui"], ["attach", "Key", "a.pdf"]])

@@ -8,6 +8,7 @@ SSH. Set GLEAN_LOCAL=1 to force the on-disk default library.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -114,3 +115,59 @@ def local_attachment_path(relpath: str, root: Path = LOCAL_PDF_ROOT) -> Path | N
     if not target.is_relative_to(root):
         return None
     return target
+
+
+_LOCAL_RENAME_LINE = re.compile(
+    r"^local-rename\t(attachments/[^\t/]+\.pdf)\t(attachments/[^\t/]+\.pdf)$"
+)
+
+
+def _case_rename_path(root: Path, relpath: str) -> Path | None:
+    """Path under ``root`` that keeps the filename case in ``relpath``.
+
+    ``Path.resolve`` on a case-insensitive volume rewrites the leaf to the
+    name already stored on disk. Using that for the destination would make
+    a case-only rename a no-op.
+    """
+    if Path(relpath).is_absolute():
+        return None
+    parts = Path(relpath).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return None
+    root = root.expanduser().resolve()
+    parent = root.joinpath(*parts[:-1]).resolve()
+    if not parent.is_relative_to(root):
+        return None
+    return parent / parts[-1]
+
+
+def apply_local_case_renames(output: str, root: Path | None = None) -> tuple[int, int]:
+    """Rename Mac PDFs listed as ``local-rename`` lines in remote output.
+
+    ``glean recase-titles`` on the library host prints one line per attachment
+    whose filename matched the naming policy except for letter case. A missing
+    source is counted and skipped. Returns ``(renamed, missing)``.
+    """
+    from glean.store import rename_case_only
+
+    base = LOCAL_PDF_ROOT if root is None else root
+    renamed = 0
+    missing = 0
+    seen = False
+    for line in output.splitlines():
+        match = _LOCAL_RENAME_LINE.match(line)
+        if match is None:
+            continue
+        seen = True
+        src = _case_rename_path(base, match.group(1))
+        dst = _case_rename_path(base, match.group(2))
+        if src is None or dst is None or src.parent != dst.parent:
+            continue
+        if not src.is_file():
+            missing += 1
+            continue
+        rename_case_only(src, dst)
+        renamed += 1
+    if seen:
+        print(f"local attachments: {renamed} renamed, {missing} not on this Mac")
+    return renamed, missing

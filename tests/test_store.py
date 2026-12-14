@@ -1,3 +1,4 @@
+import os
 from datetime import date
 from pathlib import Path
 
@@ -10,7 +11,15 @@ from glean.schema import (
     ReferenceGraphState,
     ReferenceID,
 )
-from glean.store import Library, attachment_filename, dumps, loads, normalize_tag
+from glean.store import (
+    Library,
+    attachment_case_target,
+    attachment_filename,
+    dumps,
+    loads,
+    normalize_tag,
+    rename_case_only,
+)
 
 
 def test_load_journal_article(lib: Library):
@@ -311,3 +320,109 @@ def test_attachment_filename_collision_index():
     assert attachment_filename(r, collision_index=2) == "Miyawaki (2024) T (2).pdf"
     assert attachment_filename(r, collision_index=3, kind="supplement") == \
         "Miyawaki (2024) T (3) - SI.pdf"
+
+
+def _named_record(**overrides) -> Record:
+    fields = dict(
+        citekey="X",
+        type="journal-article",
+        title="The Dynamics of Long Waves",
+        authors=[Author(family="Charney")],
+        year=1947,
+        added_at=date.today(),
+        modified_at=date.today(),
+    )
+    fields.update(overrides)
+    return Record(**fields)
+
+
+def test_attachment_case_target_recases_a_policy_name():
+    record = _named_record()
+    stored = "attachments/Charney (1947) THE DYNAMICS OF LONG WAVES.pdf"
+    assert attachment_case_target(record, stored, "main") == (
+        "attachments/Charney (1947) The Dynamics of Long Waves.pdf"
+    )
+
+
+def test_attachment_case_target_already_correct_is_none():
+    record = _named_record()
+    stored = "attachments/Charney (1947) The Dynamics of Long Waves.pdf"
+    assert attachment_case_target(record, stored, "main") is None
+
+
+def test_attachment_case_target_leaves_manual_names():
+    record = _named_record()
+    assert attachment_case_target(record, "attachments/notes.pdf", "main") is None
+
+
+def test_attachment_case_target_keeps_stored_author_case():
+    record = _named_record(
+        authors=[Author(family="NAMIAS")],
+        year=1966,
+        title="Nature and Possible Causes of the Drought",
+    )
+    stored = "attachments/NAMIAS (1966) NATURE AND POSSIBLE CAUSES OF THE DROUGHT.pdf"
+    assert attachment_case_target(record, stored, "main") == (
+        "attachments/NAMIAS (1966) Nature and Possible Causes of the Drought.pdf"
+    )
+
+
+def test_attachment_case_target_respects_collision_kind_and_truncation():
+    title = "Large air temperature lapse rates near the ground " + ("extra " * 20)
+    record = _named_record(
+        title=title,
+        authors=[Author(family="Lawrence")],
+        year=1972,
+    )
+    policy = attachment_filename(record, kind="supplement", collision_index=2)
+    prefix = "Lawrence (1972) "
+    suffix = " (2) - SI.pdf"
+    title_part = policy.removeprefix(prefix).removesuffix(suffix)
+    assert title_part != title
+    assert title_part != title_part.upper()
+    stored = f"attachments/{prefix}{title_part.upper()}{suffix}"
+    assert attachment_case_target(record, stored, "supplement") == f"attachments/{policy}"
+
+
+def test_attachment_case_target_preserves_unicode_hyphen():
+    hyphen = "\u2010"
+    title = f"Large air{hyphen}temperature lapse{hyphen}rates near the ground"
+    record = _named_record(title=title, authors=[Author(family="Lawrence")], year=1972)
+    policy = attachment_filename(record)
+    stored = f"attachments/Lawrence (1972) {title.upper()}.pdf"
+    target = attachment_case_target(record, stored, "main")
+    assert target == f"attachments/{policy}"
+    assert hyphen in target
+
+
+def test_rename_case_only_changes_the_stored_name(tmp_path: Path):
+    src = tmp_path / "Charney (1947) THE DYNAMICS.pdf"
+    src.write_bytes(b"%PDF-1.4\nkeep\n")
+    dst = tmp_path / "Charney (1947) The Dynamics.pdf"
+
+    rename_case_only(src, dst)
+
+    assert os.listdir(tmp_path) == ["Charney (1947) The Dynamics.pdf"]
+    assert dst.read_bytes() == b"%PDF-1.4\nkeep\n"
+
+
+def test_rename_case_only_refuses_a_different_name(tmp_path: Path):
+    src = tmp_path / "a.pdf"
+    src.write_bytes(b"x")
+    with pytest.raises(ValueError):
+        rename_case_only(src, tmp_path / "b.pdf")
+
+
+def test_rename_case_only_stays_in_one_directory(tmp_path: Path):
+    src = tmp_path / "A.pdf"
+    src.write_bytes(b"x")
+    other = tmp_path / "sub"
+    other.mkdir()
+    with pytest.raises(ValueError):
+        rename_case_only(src, other / "a.pdf")
+    assert src.read_bytes() == b"x"
+
+
+def test_rename_case_only_missing_file_is_a_noop(tmp_path: Path):
+    rename_case_only(tmp_path / "A.pdf", tmp_path / "a.pdf")
+    assert list(tmp_path.iterdir()) == []

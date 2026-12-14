@@ -300,6 +300,56 @@ def attachment_filename(
     return f"{base}{_KIND_SUFFIX[kind]}.pdf"
 
 
+def attachment_case_target(record: Record, path: str, kind: str) -> Optional[str]:
+    """Return a relative path when ``path`` matches this record's filename
+    policy except for letter case.
+
+    Manual names that are not the policy filename are left alone. A name
+    that already has the policy's case returns None.
+    """
+    stored_name = Path(path).name
+    parent = Path(path).parent
+    for index in (None, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        candidate = attachment_filename(record, kind=kind, collision_index=index)
+        if candidate.casefold() != stored_name.casefold():
+            continue
+        if candidate == stored_name:
+            return None
+        if str(parent) in ("", "."):
+            return f"attachments/{candidate}"
+        return str(parent / candidate)
+    return None
+
+
+def rename_case_only(src: Path, dst: Path) -> None:
+    """Rename ``src`` to ``dst`` when only letter case differs.
+
+    A direct rename does not change the stored case on a case-insensitive
+    volume, so the move goes through a temporary name in the same directory.
+    """
+    if src.parent != dst.parent:
+        raise ValueError(f"refusing to move {src} outside {src.parent}")
+    if src.name == dst.name:
+        return
+    if src.name.casefold() != dst.name.casefold():
+        raise ValueError(f"not a case-only rename: {src.name!r} -> {dst.name!r}")
+    if not src.is_file():
+        return
+    temporary = src.with_name(f".{src.name}.recasing")
+    if temporary.exists():
+        raise FileExistsError(temporary)
+    try:
+        os.rename(src, temporary)
+        os.rename(temporary, dst)
+    except Exception:
+        if temporary.exists() and not src.exists():
+            try:
+                os.rename(temporary, src)
+            except OSError:
+                pass
+        raise
+
+
 class Library:
     def __init__(self, root: Path | str):
         self.root = Path(root).expanduser()

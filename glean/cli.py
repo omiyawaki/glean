@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,15 +34,20 @@ from glean.schema import (
 )
 from glean.remote_library import (
     LOCAL_PDF_ROOT,
+    apply_local_case_renames,
     attachment_relpath,
+    command_name,
     delegate,
     fetch_record_text,
     local_attachment_path,
     push_record_file,
     remote_catalog_enabled,
+    remote_shell,
     should_delegate,
 )
-from glean.store import Library, attachment_filename, loads
+from glean.store import (
+    Library, attachment_case_target, attachment_filename, loads, rename_case_only,
+)
 
 
 DEFAULT_LIBRARY_ROOT = Path("~/Documents/glean").expanduser()
@@ -614,29 +620,52 @@ def cmd_add(args: argparse.Namespace) -> int:
 
 
 def cmd_recase_titles(args: argparse.Namespace) -> int:
-    """Rewrite all-caps titles into the journal's current house style."""
+    """Rewrite all-caps titles, and attachment names that differ only in case."""
     lib = _library()
-    changed: list[tuple[str, str, str]] = []
+    title_changes: list[tuple[str, str, str]] = []
+    attachment_changes: list[tuple[str, str, str]] = []
+    saved = False
     for record in lib.iter_records():
-        new = recase_title(
-            record.title,
+        old_title = record.title
+        new_title = recase_title(
+            old_title,
             journal=record.journal,
             publisher=record.publisher,
             doi=record.doi,
         )
-        if new == record.title:
+        title_changed = new_title != old_title
+        if title_changed:
+            record.title = new_title
+            title_changes.append((record.citekey, old_title, new_title))
+        renames: list[tuple[Attachment, str, str]] = []
+        for attachment in record.attachments:
+            target = attachment_case_target(record, attachment.path, attachment.kind)
+            if target is None:
+                continue
+            renames.append((attachment, attachment.path, target))
+            attachment_changes.append((record.citekey, attachment.path, target))
+        if not title_changed and not renames:
             continue
-        changed.append((record.citekey, record.title, new))
         if args.dry_run:
             continue
-        record.title = new
+        for attachment, old_path, new_path in renames:
+            source = lib.root / old_path
+            if source.is_file():
+                rename_case_only(source, lib.root / new_path)
+            attachment.path = new_path
         lib.save(record)
-    if changed and not args.dry_run:
+        saved = True
+    if saved:
         _index(lib).refresh()
-    for citekey, old, new in changed:
+    for citekey, old, new in title_changes:
         print(f"{citekey}\n  {old}\n  {new}")
-    verb = "would change" if args.dry_run else "updated"
-    print(f"{len(changed)} title(s) {verb}")
+    for citekey, old_path, new_path in attachment_changes:
+        print(f"{citekey} attachment\n  {Path(old_path).name}\n  {Path(new_path).name}")
+        print(f"local-rename\t{old_path}\t{new_path}")
+    title_verb = "would change" if args.dry_run else "updated"
+    attachment_verb = "would rename" if args.dry_run else "renamed"
+    print(f"{len(title_changes)} title(s) {title_verb}")
+    print(f"{len(attachment_changes)} attachment(s) {attachment_verb}")
     return 0
 
 
@@ -1453,7 +1482,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     recase = sub.add_parser(
         "recase-titles",
-        help="rewrite all-caps titles into the journal's current house style",
+        help="rewrite all-caps titles and matching attachment names",
     )
     recase.add_argument("--dry-run", action="store_true")
     recase.set_defaults(func=cmd_recase_titles)
@@ -1553,9 +1582,28 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _delegate_recase_titles(argv: list[str]) -> int:
+    """Run recase-titles on miya-apps, then rename the Mac copies to match.
+
+    The catalog command updates the record and any copy stored on the
+    library host. PDFs that live in iCloud are renamed here, from the
+    ``local-rename`` lines the remote command prints.
+    """
+    script = "glean " + shlex.join(argv)
+    result = subprocess.run(remote_shell(script), capture_output=True, text=True)
+    sys.stdout.write(result.stdout)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode == 0 and "--dry-run" not in argv:
+        apply_local_case_renames(result.stdout)
+    return result.returncode
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args_list = sys.argv[1:] if argv is None else list(argv)
     if should_delegate(args_list):
+        if command_name(args_list) == "recase-titles":
+            return _delegate_recase_titles(args_list)
         return delegate(args_list)
     parser = _build_parser()
     args = parser.parse_args(args_list)
