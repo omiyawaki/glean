@@ -23,6 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import Iterable, Optional
 
+from glean.casing import recase_title
 from glean.citekey import is_valid as citekey_is_valid
 from glean.index import Index
 from glean.schema import (
@@ -548,7 +549,12 @@ def cmd_add(args: argparse.Namespace) -> int:
             _err(f"no usable year for {doi}")
         return 6
 
-    title = (meta.get("title") or "").strip()
+    title = recase_title(
+        (meta.get("title") or "").strip(),
+        journal=meta.get("journal") or None,
+        publisher=meta.get("publisher") or None,
+        doi=doi,
+    )
     if not title or not authors:
         if not args.quiet:
             _err(f"insufficient metadata for {doi} (missing title or authors)")
@@ -604,6 +610,33 @@ def cmd_add(args: argparse.Namespace) -> int:
         idx.enqueue_publication_job(citekey, priority=100)
     _try_fetch_pdf_for_record(lib, idx, record, doi, quiet=args.quiet)
     print(citekey)
+    return 0
+
+
+def cmd_recase_titles(args: argparse.Namespace) -> int:
+    """Rewrite all-caps titles into the journal's current house style."""
+    lib = _library()
+    changed: list[tuple[str, str, str]] = []
+    for record in lib.iter_records():
+        new = recase_title(
+            record.title,
+            journal=record.journal,
+            publisher=record.publisher,
+            doi=record.doi,
+        )
+        if new == record.title:
+            continue
+        changed.append((record.citekey, record.title, new))
+        if args.dry_run:
+            continue
+        record.title = new
+        lib.save(record)
+    if changed and not args.dry_run:
+        _index(lib).refresh()
+    for citekey, old, new in changed:
+        print(f"{citekey}\n  {old}\n  {new}")
+    verb = "would change" if args.dry_run else "updated"
+    print(f"{len(changed)} title(s) {verb}")
     return 0
 
 
@@ -1417,6 +1450,13 @@ def _build_parser() -> argparse.ArgumentParser:
     addp.add_argument("identifier", nargs="?")
     addp.add_argument("--quiet", action="store_true")
     addp.set_defaults(func=cmd_add)
+
+    recase = sub.add_parser(
+        "recase-titles",
+        help="rewrite all-caps titles into the journal's current house style",
+    )
+    recase.add_argument("--dry-run", action="store_true")
+    recase.set_defaults(func=cmd_recase_titles)
 
     bfp = sub.add_parser(
         "backfill-pdfs",

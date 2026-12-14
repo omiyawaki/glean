@@ -260,6 +260,7 @@ glean tag rm  <citekey> <tag>                 # harmless if absent
 glean export [--format bibtex|ris|json] [--all | <citekey>...]
 glean reindex [--force]
 glean reconcile-attachments [--dry-run]
+glean recase-titles [--dry-run]               # all-caps titles to house style
 glean tui                                     # launch Textual TUI
 
 glean graph fetch <citekey>                   # populate references: via OpenAlex
@@ -292,6 +293,8 @@ Exit codes:
 `glean add --quiet` keeps stdout parseable as the citekey only and relies on exit codes for control flow. This is the contract paper_intake depends on (see "Integration contract" below). Successful adds also make a best-effort PDF acquisition attempt via `paper_intake.pdf_fetch`; PDF fetch misses are non-fatal and, when paper_intake is available, add the DOI to its PDF backlog for manual follow-up. Fetcher infrastructure errors are reported but do not create backlog entries. `glean backfill-pdfs` runs the same PDF acquisition path over existing DOI records that do not yet have a readable `main` PDF file; missing attachment metadata and broken attachment paths are both candidates. `--dry-run`, `--limit`, and `--citekey` keep retrospective runs inspectable and batchable.
 
 `glean reindex` without flags scans for YAMLs not in the index, drops rows for YAMLs that no longer exist, and refreshes rows whose `modified_at` changed. `--force` drops the index and rebuilds from scratch. Per-query staleness checks mean `reindex` is rarely needed by hand; it exists for recovery and for post-migration sanity.
+
+`glean add` rewrites an all-caps title into the venue's current house style before the record is saved. AMS, AGU, AAS, and Annual Reviews use title case. Nature, Science, PNAS, EGU, Springer, Elsevier, and unrecognized scientific venues use sentence case. Acronyms and formulas stay uppercase. Titles that already contain a lowercase letter are unchanged, and citekeys and attachment filenames of existing records are left alone. `glean recase-titles` applies the same rewrite to records already in the library. `--dry-run` prints the replacements without writing.
 
 The CLI is a thin layer over the package; every command has a Python entrypoint in `glean/cli.py` that tests can drive directly.
 

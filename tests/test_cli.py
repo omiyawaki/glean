@@ -344,6 +344,80 @@ def test_add_success(cli_env, monkeypatch, capsys):
     ).fetchone() is None
 
 
+def test_add_recases_shouted_ams_title(cli_env, monkeypatch, capsys):
+    _patch_paper_intake(
+        monkeypatch,
+        doi="10.1175/1520-0469(1947)004<0136:tdolwi>2.0.co;2",
+        meta={
+            "title": "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT",
+            "authors": "Charney, J. G.",
+            "journal": "Journal of Meteorology",
+            "publisher": "American Meteorological Society",
+            "abstract": "",
+            "year": "1947",
+        },
+    )
+    main(["reindex", "--force"])
+    capsys.readouterr()
+
+    rc = main(["add", "anything"])
+
+    assert rc == 0
+    assert capsys.readouterr().out.strip() == "Charney1947Dynamics"
+    record = cli_env.load("Charney1947Dynamics")
+    assert record.title == "The Dynamics of Long Waves in a Baroclinic Westerly Current"
+
+
+def test_add_recases_shouted_sentence_case_title(cli_env, monkeypatch, capsys):
+    _patch_paper_intake(
+        monkeypatch,
+        doi="10.1038/s41558-020-00999-z",
+        meta={
+            "title": "GLOBAL WARMING AND THE JET STREAM",
+            "authors": "Smith, Jane",
+            "journal": "Nature Climate Change",
+            "publisher": "Springer Nature",
+            "abstract": "",
+            "year": "2020",
+        },
+    )
+    main(["reindex", "--force"])
+    capsys.readouterr()
+
+    rc = main(["add", "anything"])
+
+    assert rc == 0
+    record = cli_env.load("Smith2020Global")
+    assert record.title == "Global warming and the jet stream"
+
+
+def test_recase_titles_rewrites_library_and_is_stable(cli_env, capsys):
+    record = cli_env.load("Miyawaki2024Attention")
+    record.title = "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT"
+    cli_env.save(record)
+    main(["reindex", "--force"])
+    capsys.readouterr()
+
+    rc = main(["recase-titles", "--dry-run"])
+    dry = capsys.readouterr().out
+    assert rc == 0
+    assert "Miyawaki2024Attention" in dry
+    assert "would change" in dry
+    assert cli_env.load("Miyawaki2024Attention").title.startswith("THE DYNAMICS")
+
+    rc = main(["recase-titles"])
+    applied = capsys.readouterr().out
+    assert rc == 0
+    assert "1 title(s) updated" in applied
+    assert cli_env.load("Miyawaki2024Attention").title == (
+        "The Dynamics of Long Waves in a Baroclinic Westerly Current"
+    )
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    assert "0 title(s) updated" in capsys.readouterr().out
+
+
 def test_add_success_fetches_and_attaches_pdf(cli_env, monkeypatch, capsys):
     from glean import _paper_intake
 
