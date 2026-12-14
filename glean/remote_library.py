@@ -141,6 +141,74 @@ def _case_rename_path(root: Path, relpath: str) -> Path | None:
     return parent / parts[-1]
 
 
+_LOCAL_DELETE_LINE = re.compile(
+    r"^local-delete\t(attachments/[^\t/]+\.pdf)$"
+)
+
+
+def apply_local_attachment_edits(output: str, root: Path | None = None) -> tuple[int, int]:
+    """Apply ``local-rename`` and ``local-delete`` lines to Mac PDFs.
+
+    A rename may change more than letter case. A missing file is counted
+    and skipped. Returns ``(edited, missing)``.
+    """
+    from glean.store import rename_attachment
+
+    base = LOCAL_PDF_ROOT if root is None else root
+    renames: list[tuple[Path, Path]] = []
+    deletes: list[Path] = []
+    missing = 0
+    seen = False
+    for line in output.splitlines():
+        renamed = _LOCAL_RENAME_LINE.match(line)
+        deleted = _LOCAL_DELETE_LINE.match(line)
+        if renamed is None and deleted is None:
+            continue
+        seen = True
+        if renamed is not None:
+            src = _case_rename_path(base, renamed.group(1))
+            dst = _case_rename_path(base, renamed.group(2))
+            if src is None or dst is None or src.parent != dst.parent:
+                continue
+            renames.append((src, dst))
+            continue
+        assert deleted is not None
+        target = _case_rename_path(base, deleted.group(1))
+        if target is not None:
+            deletes.append(target)
+    delete_names = {path.name.casefold() for path in deletes}
+    edited = 0
+    consumed: set[str] = set()
+    for src, dst in renames:
+        if not src.is_file():
+            missing += 1
+            continue
+        # The destination can be the duplicate PDF this plan also deletes.
+        if dst.name.casefold() in delete_names and dst.is_file() and src.name.casefold() != dst.name.casefold():
+            dst.unlink()
+            consumed.add(dst.name.casefold())
+        try:
+            rename_attachment(src, dst)
+        except FileExistsError:
+            missing += 1
+            continue
+        edited += 1
+    renamed_away = {src.name.casefold() for src, _dst in renames}
+    for target in deletes:
+        if target.name.casefold() in consumed:
+            continue
+        if target.name.casefold() in renamed_away and not target.is_file():
+            continue
+        if not target.is_file():
+            missing += 1
+            continue
+        target.unlink()
+        edited += 1
+    if seen:
+        print(f"local attachments: {edited} edited, {missing} not on this Mac")
+    return edited, missing
+
+
 def apply_local_case_renames(output: str, root: Path | None = None) -> tuple[int, int]:
     """Rename Mac PDFs listed as ``local-rename`` lines in remote output.
 

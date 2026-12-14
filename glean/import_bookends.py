@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from glean.casing import recase_person
+from glean.cleanup import clean_person, prepare_incoming
 from glean.citekey import disambiguate, generate, is_valid
 from glean.schema import Attachment, Author, Record, ValidationError, validate
 from glean.store import Library, attachment_filename
@@ -88,8 +89,11 @@ def _iter_jsonl(path: Path) -> Iterator[dict]:
 def _pick_citekey(rec: dict, taken: set[str]) -> str:
     authors = rec.get("authors") or []
     family = authors[0]["family"] if authors else "Anon"
+    family, _given = clean_person(family, None, incoming=True)
     year = rec.get("year") or 0
-    title = rec.get("title") or ""
+    title, _abstract, _journal, _pages, _record_type = prepare_incoming(
+        title=rec.get("title") or ""
+    )
     base = generate(family, year, title)
     if not is_valid(base):
         base = f"Record{rec['_bookends_id']}"
@@ -99,8 +103,17 @@ def _pick_citekey(rec: dict, taken: set[str]) -> str:
 def _build_record(rec: dict, citekey: str, today: date) -> Record:
     authors = []
     for author in rec.get("authors", []):
-        family, given = recase_person(author["family"], author.get("given"))
+        family, given = clean_person(author["family"], author.get("given"), incoming=True)
+        family, given = recase_person(family, given)
         authors.append(Author(family=family, given=given))
+    title, abstract, journal, pages, record_type = prepare_incoming(
+        title=rec.get("title") or "",
+        abstract=rec.get("abstract"),
+        journal=rec.get("journal"),
+        pages=rec.get("pages"),
+        doi=rec.get("doi"),
+        record_type=rec["type"],
+    )
     attachments = [
         Attachment(path=a["path"], kind=a["kind"]) for a in rec.get("_resolved_attachments", [])
     ]
@@ -108,8 +121,8 @@ def _build_record(rec: dict, citekey: str, today: date) -> Record:
     added_at = date.fromisoformat(added_at_str) if added_at_str else today
     return Record(
         citekey=citekey,
-        type=rec["type"],
-        title=rec["title"],
+        type=record_type,
+        title=title,
         authors=authors,
         year=rec["year"],
         added_at=added_at,
@@ -120,13 +133,13 @@ def _build_record(rec: dict, citekey: str, today: date) -> Record:
         pmid=rec.get("pmid"),
         pmcid=rec.get("pmcid"),
         legacy_citekey=rec.get("legacy_citekey"),
-        journal=rec.get("journal"),
+        journal=journal,
         volume=rec.get("volume"),
         issue=rec.get("issue"),
-        pages=rec.get("pages"),
+        pages=pages,
         publisher=rec.get("publisher"),
         url=rec.get("url"),
-        abstract=rec.get("abstract"),
+        abstract=abstract,
         keywords=list(rec.get("keywords") or []),
         attachments=attachments,
         notes=rec.get("notes"),

@@ -321,6 +321,26 @@ def attachment_case_target(record: Record, path: str, kind: str) -> Optional[str
     return None
 
 
+def rename_attachment(src: Path, dst: Path) -> None:
+    """Rename ``src`` to ``dst`` inside one directory.
+
+    A case-only change goes through :func:`rename_case_only`. Any other
+    rename refuses to replace a file that is already at ``dst``.
+    """
+    if src.parent != dst.parent:
+        raise ValueError(f"refusing to move {src} outside {src.parent}")
+    if not src.is_file():
+        return
+    if src.name == dst.name:
+        return
+    if src.name.casefold() == dst.name.casefold():
+        rename_case_only(src, dst)
+        return
+    if dst.exists():
+        raise FileExistsError(dst)
+    os.rename(src, dst)
+
+
 def rename_case_only(src: Path, dst: Path) -> None:
     """Rename ``src`` to ``dst`` when only letter case differs.
 

@@ -25,6 +25,14 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from glean.casing import recase_person, recase_title
+from glean.cleanup import (
+    apply_plan,
+    build_plan,
+    clean_person,
+    format_plan,
+    prepare_incoming,
+    reserve_rename_destinations,
+)
 from glean.citekey import is_valid as citekey_is_valid
 from glean.index import Index
 from glean.schema import (
@@ -34,6 +42,7 @@ from glean.schema import (
 )
 from glean.remote_library import (
     LOCAL_PDF_ROOT,
+    apply_local_attachment_edits,
     apply_local_case_renames,
     attachment_relpath,
     command_name,
@@ -543,11 +552,11 @@ def cmd_add(args: argparse.Namespace) -> int:
             continue
         if "," in line:
             fam, giv = line.split(",", 1)
-            family, given = recase_person(fam.strip(), giv.strip() or None)
-            authors.append(Author(family=family, given=given))
+            family, given = clean_person(fam.strip(), giv.strip() or None, incoming=True)
         else:
-            family, given = recase_person(line, None)
-            authors.append(Author(family=family, given=given))
+            family, given = clean_person(line, None, incoming=True)
+        family, given = recase_person(family, given)
+        authors.append(Author(family=family, given=given))
 
     year_raw = meta.get("year") or ""
     try:
@@ -557,9 +566,18 @@ def cmd_add(args: argparse.Namespace) -> int:
             _err(f"no usable year for {doi}")
         return 6
 
-    title = recase_title(
-        (meta.get("title") or "").strip(),
+    incoming_title, abstract, journal, _pages, record_type = prepare_incoming(
+        title=(meta.get("title") or "").strip(),
+        abstract=meta.get("abstract") or None,
         journal=meta.get("journal") or None,
+        doi=doi,
+        record_type=(
+            "preprint" if _paper_intake.is_preprint_doi(doi) else "journal-article"
+        ),
+    )
+    title = recase_title(
+        incoming_title,
+        journal=journal,
         publisher=meta.get("publisher") or None,
         doi=doi,
     )
@@ -568,11 +586,8 @@ def cmd_add(args: argparse.Namespace) -> int:
             _err(f"insufficient metadata for {doi} (missing title or authors)")
         return 6
 
-    is_arxiv = doi.startswith("10.48550/arXiv.")
-    record_type = (
-        "preprint" if _paper_intake.is_preprint_doi(doi) else "journal-article"
-    )
-    arxiv = doi.split("arXiv.", 1)[1] if is_arxiv else None
+    is_arxiv = doi.lower().startswith("10.48550/arxiv.")
+    arxiv = re.split(r"arxiv\.", doi, maxsplit=1, flags=re.IGNORECASE)[-1] if is_arxiv else None
     published_at = None
     if meta.get("published_at"):
         try:
@@ -599,8 +614,8 @@ def cmd_add(args: argparse.Namespace) -> int:
         published_at=published_at,
         doi=doi,
         arxiv=arxiv,
-        journal=meta.get("journal") or None,
-        abstract=meta.get("abstract") or None,
+        journal=journal,
+        abstract=abstract,
         source="crossref",
         source_fetched_at=date.today(),
     )
@@ -692,6 +707,19 @@ def cmd_recase_titles(args: argparse.Namespace) -> int:
     print(f"{len(title_changes)} title(s) {title_verb}")
     print(f"{len(author_changes)} author(s) {author_verb}")
     print(f"{len(attachment_changes)} attachment(s) {attachment_verb}")
+    return 0
+
+
+def cmd_clean_metadata(args: argparse.Namespace) -> int:
+    """Clean markup, journals, damaged names, and duplicate DOIs."""
+    lib = _library()
+    plan = build_plan(list(lib.iter_records()))
+    reserve_rename_destinations(lib, plan)
+    print(format_plan(plan, dry_run=args.dry_run), end="")
+    if args.dry_run or not plan.changed:
+        return 0
+    apply_plan(lib, plan)
+    _index(lib).refresh()
     return 0
 
 
@@ -1513,6 +1541,13 @@ def _build_parser() -> argparse.ArgumentParser:
     recase.add_argument("--dry-run", action="store_true")
     recase.set_defaults(func=cmd_recase_titles)
 
+    clean = sub.add_parser(
+        "clean-metadata",
+        help="clean markup, duplicate DOIs, journal fields, and damaged names",
+    )
+    clean.add_argument("--dry-run", action="store_true")
+    clean.set_defaults(func=cmd_clean_metadata)
+
     bfp = sub.add_parser(
         "backfill-pdfs",
         help="attempt PDF fetch for DOI records missing a readable main PDF",
@@ -1608,6 +1643,22 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _delegate_clean_metadata(argv: list[str]) -> int:
+    """Run clean-metadata on miya-apps, then rename or delete the Mac PDFs.
+
+    The catalog command updates records and any copy stored on the library
+    host. ``local-rename`` and ``local-delete`` lines name the iCloud copies.
+    """
+    script = "glean " + shlex.join(argv)
+    result = subprocess.run(remote_shell(script), capture_output=True, text=True)
+    sys.stdout.write(result.stdout)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode == 0 and "--dry-run" not in argv:
+        apply_local_attachment_edits(result.stdout)
+    return result.returncode
+
+
 def _delegate_recase_titles(argv: list[str]) -> int:
     """Run recase-titles on miya-apps, then rename the Mac copies to match.
 
@@ -1630,6 +1681,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if should_delegate(args_list):
         if command_name(args_list) == "recase-titles":
             return _delegate_recase_titles(args_list)
+        if command_name(args_list) == "clean-metadata":
+            return _delegate_clean_metadata(args_list)
         return delegate(args_list)
     parser = _build_parser()
     args = parser.parse_args(args_list)
