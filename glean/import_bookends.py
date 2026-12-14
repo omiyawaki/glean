@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Iterator, Optional
 
+from glean.casing import recase_person
 from glean.citekey import disambiguate, generate, is_valid
 from glean.schema import Attachment, Author, Record, ValidationError, validate
 from glean.store import Library, attachment_filename
@@ -96,7 +97,10 @@ def _pick_citekey(rec: dict, taken: set[str]) -> str:
 
 
 def _build_record(rec: dict, citekey: str, today: date) -> Record:
-    authors = [Author(family=a["family"], given=a.get("given")) for a in rec.get("authors", [])]
+    authors = []
+    for author in rec.get("authors", []):
+        family, given = recase_person(author["family"], author.get("given"))
+        authors.append(Author(family=family, given=given))
     attachments = [
         Attachment(path=a["path"], kind=a["kind"]) for a in rec.get("_resolved_attachments", [])
     ]

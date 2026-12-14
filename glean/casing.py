@@ -399,3 +399,116 @@ def recase_title(
         return title
     style = casing_style(journal=journal, publisher=publisher, doi=doi)
     return apply_casing(title, style)
+
+
+# Organization and project names that are genuinely stored in capitals.
+# Personal names are not in this set, so an all-caps surname is recased.
+_NAME_ACRONYMS = frozenset({
+    "ipcc", "fao", "ifad", "unicef", "wfp", "who", "deij",
+    "simip", "iagos", "enc",
+})
+
+# Particles this library already stores in lowercase inside a family name.
+_NAME_PARTICLES = frozenset({
+    "van", "von", "de", "den", "der", "ten", "ter",
+})
+
+_GROUP_FAMILIES = frozenset({"community", "team", "group"})
+
+_NAME_SPLIT = re.compile(r"(\s+)")
+_NAME_HYPHEN = re.compile(r"([-\u2010\u2011])")
+_NAME_APOSTROPHE = re.compile(r"(['’])")
+
+
+def _name_letters(text: str) -> list[str]:
+    return [char for char in text if char.isalpha()]
+
+
+def _cap_name_piece(piece: str) -> str:
+    letters = "".join(_name_letters(piece))
+    if len(letters) >= 4 and letters.casefold().startswith("mc"):
+        return "Mc" + _cap_name_piece(piece[2:])
+    lower = "".join(char.lower() if char.isalpha() else char for char in piece)
+    if not lower:
+        return piece
+    return lower[:1].upper() + lower[1:]
+
+
+def _keep_name_upper(piece: str, *, role: str) -> bool:
+    letters = _name_letters(piece)
+    if not letters:
+        return False
+    key = "".join(letters).casefold()
+    if key in _NAME_ACRONYMS:
+        return True
+    if len(letters) == 1:
+        return True
+    if role == "given" and len(letters) <= 2:
+        return True
+    if role == "family" and len(letters) <= 2 and not any(char.lower() in "aeiouy" for char in letters):
+        return True
+    return False
+
+
+def _recase_name_piece(piece: str, *, role: str, particle: bool) -> str:
+    if not _name_letters(piece):
+        return piece
+    if _keep_name_upper(piece, role=role):
+        return piece
+    parts = _NAME_APOSTROPHE.split(piece)
+    if len(parts) > 1:
+        return "".join(
+            part if part in "'’" else _recase_name_piece(part, role=role, particle=False)
+            for part in parts
+        )
+    if particle:
+        return "".join(char.lower() if char.isalpha() else char for char in piece)
+    return _cap_name_piece(piece)
+
+
+def _recase_name_word(word: str, *, role: str, particle: bool) -> str:
+    return "".join(
+        bit if _NAME_HYPHEN.fullmatch(bit) else _recase_name_piece(bit, role=role, particle=particle)
+        for bit in _NAME_HYPHEN.split(word)
+    )
+
+
+def recase_name(value: str, *, role: str = "family") -> str:
+    """Return a personal name in ordinary case when it is all caps.
+
+    A name that already has a lowercase letter is unchanged. Initials and
+    organization or project acronyms stay uppercase. Particles such as
+    ``van`` and ``de`` are lowercase when the name has another word.
+    """
+    if role not in {"family", "given"}:
+        raise ValueError(f"unknown name role: {role!r}")
+    letters = _name_letters(value)
+    if not letters or any(char.islower() for char in letters):
+        return value
+    parts = _NAME_SPLIT.split(value)
+    words = [index for index, part in enumerate(parts) if part and not part.isspace()]
+    rendered: list[str] = []
+    for index, part in enumerate(parts):
+        if not part or part.isspace():
+            rendered.append(part)
+            continue
+        key = "".join(char for char in part.casefold() if char.isalpha())
+        particle = key in _NAME_PARTICLES and len(words) > 1
+        rendered.append(_recase_name_word(part, role=role, particle=particle))
+    return "".join(rendered)
+
+
+def recase_person(family: str, given: Optional[str]) -> tuple[str, Optional[str]]:
+    """Recase one author's family and given names.
+
+    A project acronym stored as the given name of Community, Team, or Group
+    stays in capitals.
+    """
+    new_family = recase_name(family, role="family")
+    if not given:
+        return new_family, given
+    group = family.casefold() in _GROUP_FAMILIES
+    given_letters = _name_letters(given)
+    if group and given_letters and not any(char.islower() for char in given_letters):
+        return new_family, given
+    return new_family, recase_name(given, role="given")

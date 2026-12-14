@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from glean.cli import main
-from glean.schema import Attachment, ReferenceGraphState, ReferenceID
+from glean.schema import Attachment, Author, ReferenceGraphState, ReferenceID
 from glean.store import Library
 
 
@@ -343,6 +343,85 @@ def test_add_success(cli_env, monkeypatch, capsys):
         "SELECT state FROM publication_jobs WHERE citekey = ?",
         ("Smith2026Brand",),
     ).fetchone() is None
+
+
+def test_add_recases_shouted_author_names(cli_env, monkeypatch, capsys):
+    _patch_paper_intake(
+        monkeypatch,
+        doi="10.1175/1520-0493(1966)094<0543:napcot>2.3.co;2",
+        meta={
+            "title": "Nature and Possible Causes of the Drought",
+            "authors": "NAMIAS, JEROME\nVAN LOON, HARRY",
+            "journal": "Monthly Weather Review",
+            "publisher": "American Meteorological Society",
+            "abstract": "",
+            "year": "1966",
+        },
+    )
+    main(["reindex", "--force"])
+    capsys.readouterr()
+
+    rc = main(["add", "anything"])
+
+    assert rc == 0
+    record = cli_env.load("Namias1966Nature")
+    assert [(author.family, author.given) for author in record.authors] == [
+        ("Namias", "Jerome"),
+        ("van Loon", "Harry"),
+    ]
+
+
+def test_recase_titles_rewrites_author_metadata_and_filename(cli_env, capsys):
+    record = cli_env.load("Miyawaki2024Attention")
+    citekey = record.citekey
+    record.authors = [
+        Author(family="NAMIAS", given="JEROME"),
+        Author(family="VAN LOON", given="HARRY"),
+    ]
+    old_main = "NAMIAS and VAN LOON (2024) Attention and convection.pdf"
+    new_main = "Namias and van Loon (2024) Attention and convection.pdf"
+    manual = "notes.pdf"
+    record.attachments = [
+        Attachment(path=f"attachments/{old_main}", kind="main"),
+        Attachment(path=f"attachments/{manual}", kind="other"),
+    ]
+    cli_env.save(record)
+    folder = cli_env.root / "attachments"
+    folder.mkdir(exist_ok=True)
+    (folder / old_main).write_bytes(b"%PDF-1.4\nkeep\n")
+    (folder / manual).write_bytes(b"%PDF-1.4\nnotes\n")
+    capsys.readouterr()
+
+    rc = main(["recase-titles", "--dry-run"])
+    assert rc == 0
+    dry = capsys.readouterr().out
+    assert "2 author(s) would change" in dry
+    assert "Namias, Jerome" in dry
+    assert "van Loon, Harry" in dry
+    assert old_main in os.listdir(folder)
+    stored = cli_env.load(citekey)
+    assert stored.authors[0].family == "NAMIAS"
+    assert stored.citekey == citekey
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    applied = capsys.readouterr().out
+    assert "2 author(s) updated" in applied
+    assert "1 attachment(s) renamed" in applied
+    reloaded = cli_env.load(citekey)
+    assert reloaded.citekey == citekey
+    assert [(author.family, author.given) for author in reloaded.authors] == [
+        ("Namias", "Jerome"),
+        ("van Loon", "Harry"),
+    ]
+    assert reloaded.attachments[0].path == f"attachments/{new_main}"
+    assert reloaded.attachments[1].path == f"attachments/{manual}"
+    assert set(os.listdir(folder)) == {new_main, manual}
+    assert (folder / new_main).read_bytes() == b"%PDF-1.4\nkeep\n"
+
+    rc = main(["recase-titles"])
+    assert rc == 0
+    assert "0 author(s) updated" in capsys.readouterr().out
 
 
 def test_add_recases_shouted_ams_title(cli_env, monkeypatch, capsys):

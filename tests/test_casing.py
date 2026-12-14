@@ -1,4 +1,6 @@
-from glean.casing import apply_casing, casing_style, is_shouted, recase_title
+import pytest
+
+from glean.casing import apply_casing, casing_style, is_shouted, recase_name, recase_person, recase_title
 
 
 CHARNEY = "THE DYNAMICS OF LONG WAVES IN A BAROCLINIC WESTERLY CURRENT"
@@ -130,3 +132,59 @@ def test_acronyms_and_subtitles_survive():
 def test_recasing_is_stable():
     once = recase_title(CHARNEY, journal="Journal of Meteorology")
     assert recase_title(once, journal="Journal of Meteorology") == once
+
+
+@pytest.mark.parametrize("family, expected", [
+    ("NAMIAS", "Namias"),
+    ("HURRELL", "Hurrell"),
+    ("WALLAND", "Walland"),
+    ("SIMMONDS", "Simmonds"),
+    ("VAN LOON", "van Loon"),
+    ("DE ANGELIS", "de Angelis"),
+    ("HÉROULT", "Héroult"),
+    ("OTA", "Ota"),
+    ("LIU", "Liu"),
+    ("LI", "Li"),
+    ("MCDONALD", "McDonald"),
+    ("MACHADO", "Machado"),
+    ("O'BRIEN", "O'Brien"),
+    ("D’ARRIGO", "D’Arrigo"),
+    ("IPCC", "IPCC"),
+    ("FAO", "FAO"),
+    ("DEIJ", "DEIJ"),
+    ("KC", "KC"),
+    ("Hoskins", "Hoskins"),
+    ("van Loon", "van Loon"),
+    ("LlNDZEN", "LlNDZEN"),
+])
+def test_recase_family_name(family, expected):
+    assert recase_name(family, role="family") == expected
+    assert recase_name(expected, role="family") == expected
+
+
+@pytest.mark.parametrize("given, expected", [
+    ("JEROME", "Jerome"),
+    ("HARRY", "Harry"),
+    ("IAN", "Ian"),
+    ("BRIAN J", "Brian J"),
+    ("RICHARD S.", "Richard S."),
+    ("I. COLIN", "I. Colin"),
+    ("CRAIG V. M.", "Craig V. M."),
+    ("YAN\u2010SHIH", "Yan\u2010Shih"),
+    ("BELINDA E.", "Belinda E."),
+    ("JF.", "JF."),
+    ("TC", "TC"),
+    ("ENC", "ENC"),
+    ("J. G.", "J. G."),
+    ("Yayoi", "Yayoi"),
+])
+def test_recase_given_name(given, expected):
+    assert recase_name(given, role="given") == expected
+    assert recase_name(expected, role="given") == expected
+
+
+def test_project_acronym_given_names_stay_upper():
+    assert recase_person("Community", "SIMIP") == ("Community", "SIMIP")
+    assert recase_person("Team", "IAGOS") == ("Team", "IAGOS")
+    assert recase_person("KC", "Samir") == ("KC", "Samir")
+    assert recase_person("NAMIAS", "JEROME") == ("Namias", "Jerome")

@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Iterable, Optional
 
-from glean.casing import recase_title
+from glean.casing import recase_person, recase_title
 from glean.citekey import is_valid as citekey_is_valid
 from glean.index import Index
 from glean.schema import (
@@ -543,9 +543,11 @@ def cmd_add(args: argparse.Namespace) -> int:
             continue
         if "," in line:
             fam, giv = line.split(",", 1)
-            authors.append(Author(family=fam.strip(), given=giv.strip() or None))
+            family, given = recase_person(fam.strip(), giv.strip() or None)
+            authors.append(Author(family=family, given=given))
         else:
-            authors.append(Author(family=line, given=None))
+            family, given = recase_person(line, None)
+            authors.append(Author(family=family, given=given))
 
     year_raw = meta.get("year") or ""
     try:
@@ -619,10 +621,17 @@ def cmd_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def _author_label(family: str, given: Optional[str]) -> str:
+    if given:
+        return f"{family}, {given}"
+    return family
+
+
 def cmd_recase_titles(args: argparse.Namespace) -> int:
-    """Rewrite all-caps titles, and attachment names that differ only in case."""
+    """Rewrite all-caps titles and personal names, and matching attachment names."""
     lib = _library()
     title_changes: list[tuple[str, str, str]] = []
+    author_changes: list[tuple[str, str, str]] = []
     attachment_changes: list[tuple[str, str, str]] = []
     saved = False
     for record in lib.iter_records():
@@ -637,6 +646,19 @@ def cmd_recase_titles(args: argparse.Namespace) -> int:
         if title_changed:
             record.title = new_title
             title_changes.append((record.citekey, old_title, new_title))
+        authors_changed = False
+        for author in record.authors:
+            new_family, new_given = recase_person(author.family, author.given)
+            if new_family == author.family and new_given == author.given:
+                continue
+            authors_changed = True
+            author_changes.append((
+                record.citekey,
+                _author_label(author.family, author.given),
+                _author_label(new_family, new_given),
+            ))
+            author.family = new_family
+            author.given = new_given
         renames: list[tuple[Attachment, str, str]] = []
         for attachment in record.attachments:
             target = attachment_case_target(record, attachment.path, attachment.kind)
@@ -644,7 +666,7 @@ def cmd_recase_titles(args: argparse.Namespace) -> int:
                 continue
             renames.append((attachment, attachment.path, target))
             attachment_changes.append((record.citekey, attachment.path, target))
-        if not title_changed and not renames:
+        if not title_changed and not authors_changed and not renames:
             continue
         if args.dry_run:
             continue
@@ -659,12 +681,16 @@ def cmd_recase_titles(args: argparse.Namespace) -> int:
         _index(lib).refresh()
     for citekey, old, new in title_changes:
         print(f"{citekey}\n  {old}\n  {new}")
+    for citekey, old, new in author_changes:
+        print(f"{citekey} author\n  {old}\n  {new}")
     for citekey, old_path, new_path in attachment_changes:
         print(f"{citekey} attachment\n  {Path(old_path).name}\n  {Path(new_path).name}")
         print(f"local-rename\t{old_path}\t{new_path}")
     title_verb = "would change" if args.dry_run else "updated"
+    author_verb = "would change" if args.dry_run else "updated"
     attachment_verb = "would rename" if args.dry_run else "renamed"
     print(f"{len(title_changes)} title(s) {title_verb}")
+    print(f"{len(author_changes)} author(s) {author_verb}")
     print(f"{len(attachment_changes)} attachment(s) {attachment_verb}")
     return 0
 
@@ -1482,7 +1508,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     recase = sub.add_parser(
         "recase-titles",
-        help="rewrite all-caps titles and matching attachment names",
+        help="rewrite all-caps titles, author names, and matching attachment names",
     )
     recase.add_argument("--dry-run", action="store_true")
     recase.set_defaults(func=cmd_recase_titles)
