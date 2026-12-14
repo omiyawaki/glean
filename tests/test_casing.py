@@ -176,6 +176,10 @@ def test_recase_family_name(family, expected):
     ("TC", "TC"),
     ("ENC", "ENC"),
     ("J. G.", "J. G."),
+    ("P.M.S.", "P.M.S."),
+    ("I.M.S.K.", "I.M.S.K."),
+    ("V.W.J.H.", "V.W.J.H."),
+    ("J.S.A", "J.S.A"),
     ("Yayoi", "Yayoi"),
 ])
 def test_recase_given_name(given, expected):

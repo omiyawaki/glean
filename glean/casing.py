@@ -434,10 +434,17 @@ def _cap_name_piece(piece: str) -> str:
     return lower[:1].upper() + lower[1:]
 
 
+def _is_initial_run(piece: str) -> bool:
+    """True for dotted initials such as ``P.M.S.`` or ``J.S.A``."""
+    return bool(re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]?\.?", piece))
+
+
 def _keep_name_upper(piece: str, *, role: str) -> bool:
     letters = _name_letters(piece)
     if not letters:
         return False
+    if _is_initial_run(piece):
+        return True
     key = "".join(letters).casefold()
     if key in _NAME_ACRONYMS:
         return True
