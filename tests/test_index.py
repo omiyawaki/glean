@@ -40,6 +40,52 @@ def test_index_uses_versioned_schema(index: Index):
         )
 
 
+def test_current_schema_connect_does_not_rewrite_user_version(
+    lib: Library,
+    tmp_path: Path,
+    monkeypatch,
+):
+    db_path = tmp_path / "current.sqlite"
+    first = Index(lib, db_path)
+    first.connect()
+    first.close()
+
+    def fail_write(self, conn):
+        raise AssertionError("current schema should not be rewritten")
+
+    monkeypatch.setattr(Index, "_migrate_write", fail_write)
+    second = Index(lib, db_path)
+    assert second.connect().execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_migrate_retries_when_user_version_write_is_locked(
+    lib: Library,
+    tmp_path: Path,
+    monkeypatch,
+):
+    db_path = tmp_path / "locked.sqlite"
+    first = Index(lib, db_path)
+    conn = first.connect()
+    conn.execute("PRAGMA user_version = 0")
+    conn.commit()
+    first.close()
+
+    writes = {"n": 0}
+    real_write = Index._migrate_write
+
+    def flaky_write(self, conn):
+        writes["n"] += 1
+        if writes["n"] == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real_write(self, conn)
+
+    monkeypatch.setattr(Index, "_migrate_write", flaky_write)
+    monkeypatch.setattr("glean.index.time.sleep", lambda _seconds: None)
+    second = Index(lib, db_path)
+    assert second.connect().execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    assert writes["n"] == 2
+
+
 def test_rebuild_populates_authors(index: Index):
     index.rebuild()
     conn = index.connect()

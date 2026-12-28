@@ -7,6 +7,7 @@ stored yaml_modified column. See DESIGN.md "SQLite index schema".
 from __future__ import annotations
 
 import sqlite3
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Optional
@@ -184,6 +185,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
 
 SCHEMA_VERSION = 3
 GRAPH_RETRY_DELAYS_SECONDS = (300, 1_800, 7_200, 43_200, 86_400)
+_LOCK_RETRY_ATTEMPTS = 6
+_LOCK_RETRY_DELAY_S = 0.25
+_RECORD_MIGRATION_COLUMNS = frozenset({
+    "published_at",
+    "reference_status",
+    "reference_providers",
+    "reference_fetched_at",
+})
+_WORK_MIGRATION_COLUMNS = frozenset({
+    "hydration_state",
+    "hydration_attempts",
+    "hydration_next_at",
+    "hydration_error",
+    "hydration_updated_at",
+})
 
 
 def _authors_flat(record: Record) -> str:
@@ -218,8 +234,57 @@ class Index:
                 self._rebuild_for_migration()
         return self._conn
 
-    def _migrate_schema(self, conn: sqlite3.Connection) -> bool:
-        previous_version = conn.execute("PRAGMA user_version").fetchone()[0]
+    def _schema_is_current(self, conn: sqlite3.Connection) -> bool:
+        """True when connect does not need to write the schema.
+
+        ``glean add`` opens the index on every call. Rewriting
+        ``user_version`` each time takes a write lock and fails with
+        ``database is locked`` while glean-web or a graph worker holds one.
+        """
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION:
+            return False
+        record_columns = {row[1] for row in conn.execute("PRAGMA table_info(records)")}
+        if not _RECORD_MIGRATION_COLUMNS <= record_columns:
+            return False
+        work_columns = {row[1] for row in conn.execute("PRAGMA table_info(works)")}
+        if not _WORK_MIGRATION_COLUMNS <= work_columns:
+            return False
+        object_types = dict(conn.execute(
+            "SELECT name, type FROM sqlite_master WHERE name IN ('outgoing', 'stubs')"
+        ))
+        return (
+            object_types.get("outgoing") == "view"
+            and object_types.get("stubs") == "view"
+        )
+
+    def _migration_rebuild_needed(
+        self,
+        conn: sqlite3.Connection,
+        previous_version: int,
+    ) -> bool:
+        record_count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+        library_work_count = conn.execute(
+            "SELECT COUNT(*) FROM library_works"
+        ).fetchone()[0]
+        return (
+            previous_version < 2
+            or (record_count > 0 and library_work_count == 0)
+        )
+
+    def _call_with_lock_retry(self, operation):
+        delay = _LOCK_RETRY_DELAY_S
+        for attempt in range(_LOCK_RETRY_ATTEMPTS):
+            try:
+                return operation()
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == _LOCK_RETRY_ATTEMPTS - 1:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+        raise RuntimeError("unreachable")
+
+    def _migrate_write(self, conn: sqlite3.Connection) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(records)")}
         additions = {
             "published_at": "TEXT",
@@ -287,14 +352,13 @@ class Index:
                 """
             )
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        record_count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-        library_work_count = conn.execute(
-            "SELECT COUNT(*) FROM library_works"
-        ).fetchone()[0]
-        return (
-            previous_version < 2
-            or (record_count > 0 and library_work_count == 0)
-        )
+
+    def _migrate_schema(self, conn: sqlite3.Connection) -> bool:
+        previous_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if self._schema_is_current(conn):
+            return self._migration_rebuild_needed(conn, previous_version)
+        self._call_with_lock_retry(lambda: self._migrate_write(conn))
+        return self._migration_rebuild_needed(conn, previous_version)
 
     def close(self) -> None:
         if self._conn is not None:
